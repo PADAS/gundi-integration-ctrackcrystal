@@ -90,7 +90,7 @@ def transform(observation: ctrackcrystal.LocationSummary, vehicle: PullVehicleTr
         "source_name": vehicle.vehicle_display_name,
         "source": vehicle.vehicle_id,
         "type": "tracking-device",
-        "subject_type": "vehicle",
+        "subject_type": vehicle.subject_type,
         "recorded_at": observation.event_time,
         "location": {
             "lat": observation.latitude,
@@ -347,6 +347,7 @@ async def action_pull_observations(integration: Integration, action_config: Pull
                         vehicle_display_name=vehicle.display_name,
                         filter_day=filter_day,
                         save_vehicle_state=True,
+                        subject_type=action_config.subject_type,
                     )
 
                     async def _fetch_this_vehicle():
