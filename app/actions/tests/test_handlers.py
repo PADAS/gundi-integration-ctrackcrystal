@@ -368,3 +368,56 @@ async def test_action_fetch_vehicle_trips_429(mocker, mock_publish_event):
     mock_log_action_activity.assert_awaited_once()
     kwargs = mock_log_action_activity.call_args[1]
     assert "rate limit" in kwargs.get("title", "").lower()
+
+
+@pytest.mark.parametrize("configured, expected", [(None, "vehicle"), ("", "vehicle"), ("  truck ", "truck")])
+def test_pull_config_subject_type_defaults_to_vehicle(configured, expected):
+    data = {} if configured is None else {"subject_type": configured}
+
+    assert PullObservationsConfig.parse_obj(data).subject_type == expected
+
+
+@pytest.mark.asyncio
+async def test_action_pull_observations_sends_the_configured_subject_type(mocker, mock_publish_event):
+    integration = MagicMock()
+    integration.id = "int1"
+    integration.base_url = None
+
+    auth_config = MagicMock()
+    auth_config.subscription_key = pydantic.SecretStr("key")
+    auth_config.username = "user"
+
+    mock_token = MagicMock()
+    mock_token.jwt = "token_jwt"
+    mock_token.valid_to_utc = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    mocker.patch("app.datasource.ctrackcrystal.login", new_callable=AsyncMock, return_value=mock_token)
+    mocker.patch("app.services.activity_logger.publish_event", mock_publish_event)
+    mocker.patch("app.actions.handlers.state_manager.get_state", new_callable=AsyncMock, return_value=None)
+    mocker.patch("app.actions.handlers.state_manager.set_state", new_callable=AsyncMock)
+    mocker.patch("app.actions.handlers.get_auth_config", return_value=auth_config)
+    vehicles_response = MagicMock(vehicles=[ctrackcrystal.Vehicle(id="veh1", serial_number="sn1", display_name="Vehicle 1")])
+    mocker.patch("app.datasource.ctrackcrystal.get_vehicles", new_callable=AsyncMock, return_value=vehicles_response)
+
+    async def _mock_observations_gen():
+        yield ctrackcrystal.LocationSummary(event_time=datetime.now(timezone.utc), latitude=1.0, longitude=2.0)
+
+    mocker.patch(
+        "app.actions.handlers._fetch_one_vehicle_trips_observations",
+        side_effect=lambda *args, **kwargs: _mock_observations_gen(),
+    )
+    send_observations = mocker.patch(
+        "app.actions.handlers.send_observations_to_gundi", new_callable=AsyncMock, return_value=[1]
+    )
+
+    await handlers.action_pull_observations(integration, PullObservationsConfig(subject_type="truck"))
+
+    observations = [o for call in send_observations.await_args_list for o in call.kwargs["observations"]]
+    assert observations
+    assert {o["subject_type"] for o in observations} == {"truck"}
+
+
+def test_type_description_defaults_to_the_portal_text():
+    from app import settings
+
+    assert settings.INTEGRATION_TYPE_DESCRIPTION == "Fleet vehicle locations from Ctrack Crystal."
